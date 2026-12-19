@@ -44,3 +44,14 @@ class SponsorTests(unittest.TestCase):
             r=replay.run_branch(self.rows,'mixed',worker.digest(self.rows),'reconcile','daytona')
             self.assertTrue(r['passed'])
             self.assertEqual(deleted,[sandbox])
+    def test_equal_total_wrong_invoices(self):
+        self.job["review_requested"]=False
+        changed=replay.DEMO_CSV.replace('125.00','140.00').replace('87.50','72.50')
+        observed=replay.parse_csv(changed,export=True)
+        replay.workflow(self.job,self.rows,'custom','local','local',observed)
+        self.assertEqual(self.job['incident']['total_cents'],95500)
+        self.assertFalse(self.job['incident']['checks'][2]['passed'])
+        self.assertEqual(self.job['winner']['rows'],self.rows)
+    def test_clean_export(self):
+        with self.assertRaisesRegex(ValueError,"No recovery needed"):
+            replay.create_job(dict(fault='custom',observed=replay.DEMO_CSV))

@@ -37,14 +37,14 @@ def qwen_key():
 def configuration():
     return {"nosana":bool(os.getenv("NOSANA_API_KEY") and os.getenv("NOSANA_MODEL")), "daytona":bool(os.getenv("DAYTONA_API_KEY")), "qwen":bool(qwen_key()), "model":os.getenv("QWEN_MODEL","qwen-plus"), "daytona_version":os.getenv("DAYTONA_VERSION","v0")}
 
-def parse_csv(source):
+def parse_csv(source, *, export=False):
     if not isinstance(source,str) or len(source)>20000: raise ValueError("CSV must be under 20 KB.")
     reader=csv.DictReader(io.StringIO(source.strip()))
     if reader.fieldnames != ["invoice_id","amount"]: raise ValueError("CSV headers must be invoice_id,amount.")
     rows=[]; seen=set()
     for record in reader:
         key=(record.get("invoice_id") or "").strip()
-        if not key or len(key)>64 or key in seen: raise ValueError("Invoice IDs must be non-empty, unique and at most 64 characters.")
+        if not key or len(key)>64 or (key in seen and not export): raise ValueError("Invoice IDs must be non-empty, unique and at most 64 characters.")
         try:
             d=decimal.Decimal((record.get("amount") or "").strip())
             if not d.is_finite() or d<0 or d>decimal.Decimal("100000000") or d*100 != (d*100).to_integral_value(): raise ValueError()
@@ -53,6 +53,7 @@ def parse_csv(source):
             raise ValueError("Amounts must be nonnegative decimal values with at most two decimal places.") from None
         seen.add(key); rows.append({"id":key,"cents":amount})
         if len(rows)>100: raise ValueError("Maximum 100 invoices.")
+    if export and rows: return rows
     if len(rows)<2: raise ValueError("At least two invoices are required.")
     return rows
 
@@ -85,9 +86,10 @@ def extract_result(stdout):
         if line.startswith("REPLAY_RESULT:"): return json.loads(line[len("REPLAY_RESULT:"):])
     raise RuntimeError("Runner returned no verifiable result.")
 
-def run_branch(rows, fault, checkpoint_hash, strategy, runtime, note=None):
+def run_branch(rows, fault, checkpoint_hash, strategy, runtime, note=None, observed=None):
     start=time.monotonic()
     payload={"rows":rows,"fault":fault,"checkpoint_hash":checkpoint_hash,"strategy":strategy}
+    if observed is not None: payload["observed"]=observed
     raw=json.dumps(payload,separators=(",",":"))
     cleanup="not applicable"
     if runtime=="local":
@@ -95,7 +97,7 @@ def run_branch(rows, fault, checkpoint_hash, strategy, runtime, note=None):
         if note: note(branch_id)
         with tempfile.TemporaryDirectory(prefix="replay-") as tmp:
             # This executes only our bundled, trusted worker; it is not a security sandbox.
-            p=subprocess.run([sys.executable,str(ROOT/"worker.py"),raw],cwd=tmp,capture_output=True,text=True,timeout=15)
+            p=subprocess.run([sys.executable,str(ROOT/"worker.py")],input=raw,cwd=tmp,capture_output=True,text=True,timeout=15)
             if p.returncode: raise RuntimeError("Local worker failed.")
             out=extract_result(p.stdout)
         cleanup="temporary files removed"
@@ -148,15 +150,15 @@ def update(job, **fields):
 def event(job, kind, message):
     with LOCK: job["events"].append({"kind":kind,"message":message,"elapsed_ms":round((time.monotonic()-job["started"])*1000)})
 
-def workflow(job, rows, fault, runtime, planner):
+def workflow(job, rows, fault, runtime, planner, observed=None):
     try:
         checkpoint_hash=worker.digest(rows)
-        baseline=worker.corrupt(rows,fault)
+        baseline=observed if observed is not None else worker.corrupt(rows,fault)
         checks=worker.verify(baseline,rows)
         update(job, checkpoint={"hash":checkpoint_hash,"rows":rows,"total_cents":sum(r["cents"] for r in rows)},phase="checkpoint")
         event(job,"checkpoint",f"Immutable checkpoint created: {checkpoint_hash[:12]}…")
         update(job, incident={"rows":baseline,"total_cents":sum(x["cents"] for x in baseline),"checks":checks},phase="incident")
-        event(job,"failure","Fault injected into the export. Verification detected an invalid ledger.")
+        event(job,"failure","Export failed validation against the trusted source.")
         update(job,phase="planning")
         event(job,"planning",f"{'Qwen' if planner=='qwen' else 'Built-in'} planner selecting three controlled recovery strategies.")
         plan=plan_strategies(fault,checks,planner)
@@ -170,7 +172,7 @@ def workflow(job, rows, fault, runtime, planner):
                 with LOCK: job["branches"][i]["branch_id"]=branch_id
                 event(job,"branch",f"{STRATEGIES[s]} environment: {branch_id}.")
             try:
-                out=run_branch(rows,fault,checkpoint_hash,s,runtime,note)
+                out=run_branch(rows,fault,checkpoint_hash,s,runtime,note,observed)
                 with LOCK: job["branches"][i].update(out,status="passed" if out["passed"] else "failed")
                 event(job,"success" if out["passed"] else "failure",f"{STRATEGIES[s]}: {sum(c['passed'] for c in out['checks'])}/4 checks passed.")
             except Exception as exc:
@@ -203,7 +205,10 @@ def workflow(job, rows, fault, runtime, planner):
 def create_job(data):
     rows=parse_csv(data.get("csv",DEMO_CSV))
     fault=data.get("fault","mixed"); runtime=data.get("runtime","local"); planner=data.get("planner","local")
-    if fault not in {"mixed","duplicate","amount"} or runtime not in {"local","daytona"} or planner not in {"local","qwen"}: raise ValueError("Invalid execution options.")
+    if fault not in {"mixed","duplicate","amount","custom"} or runtime not in {"local","daytona"} or planner not in {"local","qwen"}: raise ValueError("Invalid execution options.")
+    observed=parse_csv(data.get("observed",""),export=True) if fault=="custom" else None
+    if observed is not None and all(c["passed"] for c in worker.verify(observed,rows)):
+        raise ValueError("This export passes all four checks. No recovery needed.")
     if runtime=="daytona" and not configuration()["daytona"]: raise ValueError("Configure DAYTONA_API_KEY first.")
     if planner=="qwen" and not configuration()["qwen"]: raise ValueError("Configure QWEN_API_KEY first.")
     requested = data.get("review") is True
@@ -213,7 +218,7 @@ def create_job(data):
         if len(JOBS)>=30: JOBS.pop(next(iter(JOBS)))
         job={"review_requested":requested,"id":uuid.uuid4().hex,"started":time.monotonic(),"status":"running","phase":"initializing","runtime":runtime,"planner":planner,"fault":fault,"events":[],"branches":[]}
         JOBS[job["id"]]=job
-    threading.Thread(target=workflow,args=(job,rows,fault,runtime,planner),daemon=True).start()
+    threading.Thread(target=workflow,args=(job,rows,fault,runtime,planner,observed),daemon=True).start()
     return job["id"]
 
 class Handler(BaseHTTPRequestHandler):
@@ -256,7 +261,7 @@ class Handler(BaseHTTPRequestHandler):
         if origin and origin not in ("http://"+self.headers.get("Host",""),"https://"+self.headers.get("Host","")): return self.respond(403,{"error":"Invalid origin."})
         try:
             n=int(self.headers.get("Content-Length",0))
-            if not 0<n<=40000: raise ValueError("Invalid request size.")
+            if not 0<n<=180000: raise ValueError("Invalid request size.")
             data=json.loads(self.rfile.read(n))
             if not isinstance(data,dict): raise ValueError("Invalid request.")
             self.respond(202,{"id":create_job(data)})

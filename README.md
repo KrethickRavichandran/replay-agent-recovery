@@ -1,4 +1,8 @@
 # REPLAY — Autonomous Agent Recovery Infrastructure
+## Try the equal-total test
+
+Choose **Compare a second CSV**. The sample moves S$15 between two invoices while keeping the total at S$955. Edit the export to challenge the checks. The source must be trusted. Reconciliation restores those original values and discards unmatched changes. Use synthetic data only. See [the demo script](PITCH.md).
+
 
 > Failure isn't final. Checkpoint. Fork. Verify. Recover.
 

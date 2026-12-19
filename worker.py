@@ -41,7 +41,7 @@ def execute(payload):
     restored_hash = digest(checkpoint)
     if restored_hash != payload["checkpoint_hash"]:
         raise ValueError("Checkpoint integrity verification failed")
-    work = corrupt(checkpoint, payload["fault"])
+    work = copy.deepcopy(payload["observed"]) if "observed" in payload else corrupt(checkpoint, payload["fault"])
     strategy = payload["strategy"]
     if strategy == "deduplicate":
         work = list({row["id"]: row for row in work}.values())
@@ -67,4 +67,4 @@ def execute(payload):
 
 if __name__ == "__main__":
     import sys
-    print("REPLAY_RESULT:"+canonical(execute(json.loads(sys.argv[1]))))
+    print("REPLAY_RESULT:"+canonical(execute(json.load(sys.stdin))))
