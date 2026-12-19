@@ -10,8 +10,8 @@
 <aside class="panel configure">
 <h2>Configure incident</h2><p class="sub">Run a controlled failure against real invoice data.</p>
 <label class="formLabel" for="runtime">Execution environment</label><select id="runtime"><option value="local">Local processes · demo</option><option value="daytona">Daytona · live sandboxes</option></select>
-<label class="formLabel" for="planner">Recovery planner</label><select id="planner"><option value="local">Built-in · deterministic</option><option value="qwen">Qwen Cloud · live AI</option></select>
-<label class="formLabel" for="review">Independent review</label><select id="review"><option value="off">Checks only</option><option value="on">Nosana · live review</option></select>
+<label class="formLabel" for="planner">Recovery planner</label><select id="planner"><option value="local">Built-in · deterministic</option><option value="qwen">Qwen Cloud · live AI</option><option value="nosana">Nosana · live AI</option></select>
+<label class="formLabel" for="review">Advisory review</label><select id="review"><option value="off">Checks only</option><option value="on">Nosana · live review</option></select>
 <label class="formLabel" for="fault">Test scenario</label><select id="fault"><option value="mixed">Duplicate + amount corruption</option><option value="duplicate">Duplicate invoice</option><option value="amount">Incorrect invoice amount</option><option value="custom">Compare a second CSV</option></select>
 <label class="formLabel" for="csv">Source ledger (editable CSV)</label><textarea id="csv" spellcheck="false">invoice_id,amount
 INV-001,125.00
@@ -52,8 +52,8 @@ const $=id=>document.getElementById(id);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const money=c=>new Intl.NumberFormat('en-SG',{style:'currency',currency:'SGD',currencyDisplay:'narrowSymbol'}).format(c/100);
 let config={},active=null,pollTimer=null,started=0;
-function updateMode(){let live=$('runtime').value==='daytona',q=$('planner').value==='qwen';$('modeBadge').innerHTML='<span class="dot"></span>'+ (live?'Daytona runtime':'Local demo')+' / '+(q?'Qwen planner':'Built-in planner');$('modeBadge').className='pill '+(live?'green':'amber');}
-async function getConfig(){try{config=await fetch('/api/config').then(r=>r.json());for(const [key,id] of [['daytona','daytonaStatus'],['qwen','qwenStatus'],['nosana','nosanaStatus']]){$(id).textContent=config[key]?'Key configured':'Not configured';$(id).className='pill '+(config[key]?'green':'amber');}if(config.nosana)$('review').value='on';if(config.daytona)$('runtime').value='daytona';if(config.qwen)$('planner').value='qwen';}catch(e){$('modeBadge').textContent='Configuration unavailable'} updateMode();}
+function updateMode(){let live=$('runtime').value==='daytona',q=$('planner').value==='qwen';$('modeBadge').innerHTML='<span class="dot"></span>'+ (live?'Daytona runtime':'Local demo')+' / '+(q?'Qwen planner':$('planner').value==='nosana'?'Nosana planner':'Built-in planner');$('modeBadge').className='pill '+(live?'green':'amber');}
+async function getConfig(){try{config=await fetch('/api/config').then(r=>r.json());for(const [key,id] of [['daytona','daytonaStatus'],['qwen','qwenStatus'],['nosana','nosanaStatus']]){$(id).textContent=config[key]?'Key configured':'Not configured';$(id).className='pill '+(config[key]?'green':'amber');}if(config.nosana)$('review').value='on';if(config.daytona)$('runtime').value='daytona';if(config.qwen)$('planner').value='qwen';else if(config.nosana)$('planner').value='nosana';}catch(e){$('modeBadge').textContent='Configuration unavailable'} updateMode();}
 $('fault').onchange=()=>$('custom').classList.toggle('hidden',$('fault').value!=='custom');$('runtime').onchange=updateMode;$('planner').onchange=updateMode;
 function node(id,state,textId,text){$(id).className='node '+state;$(textId).textContent=text;}
 function branchHtml(b){const checks=b.checks||[],s=b.status,passed=checks.filter(c=>c.passed).length;const color=s==='passed'?'green':s==='failed'||s==='error'?'red':s==='running'?'blue':'';

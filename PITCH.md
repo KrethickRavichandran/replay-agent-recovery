@@ -6,7 +6,7 @@
 
 **Second minute** — Show the source checkpoint and the failed amount check. Explain that retrying the same export and removing duplicates each leave the wrong amounts. Reconciliation rebuilds the ledger from the trusted source. The host checks each branch before releasing a CSV. Show the corrected invoice amounts. A clean export stops before any branch runs.
 
-**Final minute** — Point to the providers actually used. In a successful cloud run Qwen ranks three fixed choices, Daytona isolates each trial and Nosana explains the aggregate checks. In local mode describe the Python processes and built-in planner. Show the evidence download. If you used Alook, show the separate manual review. Close with “Our workflow needs an authoritative source. It can catch a bad export even when the total looks perfect.”
+**Final minute** — Point to the providers actually used. In a successful cloud run the selected planner ranks three fixed choices, Daytona isolates each trial and Nosana explains the aggregate checks. Name Nosana as the provider if it hosts the Qwen model. Claim Qwen Cloud usage only when its separate API actually runs. In local mode describe the Python processes and built-in planner. Show the evidence download. If you used Alook, show the separate manual review. Close with “Our workflow needs an authoritative source. It can catch a bad export even when the total looks perfect.”
 
 ## Submission summary
 

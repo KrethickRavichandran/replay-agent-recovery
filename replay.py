@@ -60,26 +60,32 @@ def parse_csv(source, *, export=False):
 def plan_strategies(fault, checks, planner):
     if planner=="local":
         return [{"strategy":s,"reason":REASONS[s]} for s in STRATEGIES]
-    if not qwen_key(): raise RuntimeError("Qwen API key is missing. Configure .env or select built-in planner.")
-    base=os.getenv("QWEN_BASE_URL","https://dashscope-intl.aliyuncs.com/compatible-mode/v1").rstrip("/")
+    if planner=="qwen" and not qwen_key(): raise RuntimeError("Qwen API key is missing. Configure .env or select built-in planner.")
+    base=os.getenv("QWEN_BASE_URL","https://ap-southeast-1.maas.qwencloudapi.com/compatible-mode/v1").rstrip("/")
     model=os.getenv("QWEN_MODEL","qwen-plus")
+    key=qwen_key()
+    if planner=="nosana":
+        base=os.getenv("NOSANA_BASE_URL","https://inference.nosana.com/v1").rstrip("/")
+        key=os.environ["NOSANA_API_KEY"]
+        model=os.environ["NOSANA_MODEL"]
     prompt=("You are an incident recovery planner. A synthetic ledger export failed verification. "
             "Return ONLY a JSON object with a candidates array, containing each of these allowed strategies exactly once: retry, deduplicate, reconcile. "
             "For every candidate, return strategy and a short reason (maximum 150 characters). "
             "Rank strategies by predicted recovery quality. Do not write code; the verifier independently decides results. "
             f"Fault class: {fault}. Failed checks: {', '.join(c['name'] for c in checks if not c['passed'])}.")
     body=json.dumps({"model":model,"messages":[{"role":"user","content":prompt}],"temperature":0.2}).encode()
-    req=urllib.request.Request(base+"/chat/completions",data=body,headers={"Authorization":"Bearer "+qwen_key(),"Content-Type":"application/json"})
+    req=urllib.request.Request(base+"/chat/completions",data=body,headers={"Authorization":"Bearer "+key,"Content-Type":"application/json"})
     try:
         with urllib.request.urlopen(req,timeout=35) as resp: result=json.load(resp)
         content=result["choices"][0]["message"]["content"].strip()
+        if "</think>" in content: content=content.split("</think>")[-1].strip()
         if content.startswith("```"): content=content.split("\n",1)[1].rsplit("```",1)[0]
         candidates=json.loads(content)["candidates"]
         if not isinstance(candidates,list) or len(candidates)!=3: raise ValueError()
         if {c["strategy"] for c in candidates}!=set(STRATEGIES): raise ValueError()
         return [{"strategy":c["strategy"],"reason":str(c["reason"])[:200]} for c in candidates]
     except Exception as exc:
-        raise RuntimeError(f"Qwen planning failed ({type(exc).__name__}). Check API key, endpoint, model and quota.") from None
+        raise RuntimeError(f"{planner.title()} planning failed ({type(exc).__name__}). Check API key, endpoint, model and quota.") from None
 
 def extract_result(stdout):
     for line in reversed(str(stdout).splitlines()):
@@ -160,7 +166,7 @@ def workflow(job, rows, fault, runtime, planner, observed=None):
         update(job, incident={"rows":baseline,"total_cents":sum(x["cents"] for x in baseline),"checks":checks},phase="incident")
         event(job,"failure","Export failed validation against the trusted source.")
         update(job,phase="planning")
-        event(job,"planning",f"{'Qwen' if planner=='qwen' else 'Built-in'} planner selecting three controlled recovery strategies.")
+        event(job,"planning",f"{'Qwen' if planner=='qwen' else 'Nosana' if planner=='nosana' else 'Built-in'} planner selecting three controlled recovery strategies.")
         plan=plan_strategies(fault,checks,planner)
         with LOCK:
             job["branches"]=[dict(s, title=STRATEGIES[s["strategy"]],status="queued") for s in plan]
@@ -205,14 +211,14 @@ def workflow(job, rows, fault, runtime, planner, observed=None):
 def create_job(data):
     rows=parse_csv(data.get("csv",DEMO_CSV))
     fault=data.get("fault","mixed"); runtime=data.get("runtime","local"); planner=data.get("planner","local")
-    if fault not in {"mixed","duplicate","amount","custom"} or runtime not in {"local","daytona"} or planner not in {"local","qwen"}: raise ValueError("Invalid execution options.")
+    if fault not in {"mixed","duplicate","amount","custom"} or runtime not in {"local","daytona"} or planner not in {"local","qwen","nosana"}: raise ValueError("Invalid execution options.")
     observed=parse_csv(data.get("observed",""),export=True) if fault=="custom" else None
     if observed is not None and all(c["passed"] for c in worker.verify(observed,rows)):
         raise ValueError("This export passes all four checks. No recovery needed.")
     if runtime=="daytona" and not configuration()["daytona"]: raise ValueError("Configure DAYTONA_API_KEY first.")
     if planner=="qwen" and not configuration()["qwen"]: raise ValueError("Configure QWEN_API_KEY first.")
     requested = data.get("review") is True
-    if requested and not configuration()["nosana"]: raise ValueError("Configure NOSANA_API_KEY and NOSANA_MODEL first.")
+    if (requested or planner=="nosana") and not configuration()["nosana"]: raise ValueError("Configure NOSANA_API_KEY and NOSANA_MODEL first.")
     with LOCK:
         if any(j["status"]=="running" for j in JOBS.values()): raise ValueError("A run is already active.")
         if len(JOBS)>=30: JOBS.pop(next(iter(JOBS)))

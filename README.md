@@ -1,4 +1,10 @@
 # REPLAY — Autonomous Agent Recovery Infrastructure
+## Live demo with two providers
+
+Run START_HERE.bat and choose 2. Fill DAYTONA_API_KEY and NOSANA_API_KEY locally. Leave QWEN_API_KEY blank if you lack an active Qwen Cloud account. The default inference model is qwen/qwen3.8-27b. Confirm availability in the Nosana playground. Select Daytona execution and Nosana planning. Optional review sends a second request to the same provider. This route uses a Qwen model hosted by Nosana. Only select Qwen Cloud if you have that separate service configured.
+
+If the model returns malformed JSON, select the built-in planner and keep Daytona and Nosana review enabled. Live requests consume credits. Check the runtime IDs, actual planner and review result in the evidence file before claiming live usage.
+
 ## Try the equal-total test
 
 Choose **Compare a second CSV**. The sample moves S$15 between two invoices while keeping the total at S$955. Edit the export to challenge the checks. The source must be trusted. Reconciliation restores those original values and discards unmatched changes. Use synthetic data only. See [the demo script](PITCH.md).
@@ -20,7 +26,7 @@ The event [starter](https://github.com/TeckTinkerere/hacksprint-sg-starter) list
 
 - Set DAYTONA_API_KEY and keep DAYTONA_VERSION=v0 to match the starter.
 - Set QWEN_API_KEY. Use your console's compatible base URL if the sample endpoint fails.
-- Set NOSANA_API_KEY and NOSANA_MODEL using the exact deployment model ID. Nosana receives only summary checks and returns an advisory explanation. Its failure cannot overturn a verified result.
+- Set NOSANA_API_KEY and NOSANA_MODEL using the exact deployment model ID. Nosana receives only the failure category and summary checks and returns an advisory explanation. Its failure cannot overturn a verified result.
 - Alook is a manual handoff. With Node.js 22.12+ run ALOOK.bat, open http://localhost:15210 and set up planner and reviewer agents. After a run click **Copy Alook handoff**, inspect the aggregate results and paste into your Alook channel. No automatic sending.
 - Keep .env private. Never commit keys. Cloud execution can consume credits. Check your Daytona dashboard if cleanup fails.
 - macOS/Linux users can run `python3 replay.py --local`. For live execution install requirements.txt in a virtual environment, copy .env.example to .env, configure it and run `python3 replay.py`.

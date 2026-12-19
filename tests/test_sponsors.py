@@ -55,3 +55,26 @@ class SponsorTests(unittest.TestCase):
     def test_clean_export(self):
         with self.assertRaisesRegex(ValueError,"No recovery needed"):
             replay.create_job(dict(fault='custom',observed=replay.DEMO_CSV))
+    @patch.dict(os.environ,dict(NOSANA_API_KEY="fixture",NOSANA_MODEL="qwen/qwen3.8-27b",DAYTONA_API_KEY="fixture",DAYTONA_VERSION="v0"),clear=True)
+    def test_nosana_plan_daytona_review_without_qwen_cloud(self):
+        import subprocess
+        deleted=[]
+        def run(code):
+            with tempfile.TemporaryDirectory() as tmp:
+                value=subprocess.check_output([sys.executable,'-c',code],cwd=tmp,text=True)
+                return types.SimpleNamespace(result=value)
+        def create():
+            return types.SimpleNamespace(id=replay.uuid.uuid4().hex,process=types.SimpleNamespace(code_run=run))
+        api=types.SimpleNamespace(create=create,delete=deleted.append)
+        sdk=types.SimpleNamespace(Daytona=lambda:types.SimpleNamespace(v0=api))
+        plan=json.dumps({"candidates":[{"strategy":s,"reason":"fixture"} for s in replay.STRATEGIES]})
+        self.job.update(runtime="daytona",planner="nosana")
+        with patch.dict(sys.modules,{'daytona':sdk}), patch('urllib.request.urlopen',side_effect=[self.reply(plan),self.reply('Checked')]) as calls:
+            replay.workflow(self.job,self.rows,'mixed','daytona','nosana')
+            self.assertEqual(self.job['status'],'recovered')
+            self.assertEqual(self.job['review']['text'],'Checked')
+            self.assertEqual(len(deleted),3)
+            self.assertEqual(calls.call_count,2)
+            for call in calls.call_args_list:
+                self.assertEqual(call.args[0].full_url,'https://inference.nosana.com/v1/chat/completions')
+                self.assertNotIn(b'INV-',call.args[0].data)
